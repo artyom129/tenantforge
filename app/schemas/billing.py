@@ -31,6 +31,9 @@ class BillingWebhook(BaseModel):
 
     id: str = Field(min_length=1, max_length=160)
     type: str = Field(min_length=1, max_length=80)
+    # Unix time when the provider created the event. Used to drop events that
+    # arrive after a newer one for the same subscription.
+    created: int | None = Field(default=None, ge=0)
     data: dict[str, Any]
 
 

@@ -16,7 +16,7 @@ from app.models.tenancy import Organization
 from app.schemas.billing import BillingWebhook
 from app.services.audit import write_audit
 from app.services.billing import create_default_subscription
-from app.services.usage import calendar_period
+from app.services.usage import _as_utc, calendar_period
 
 SUPPORTED_EVENTS = {
     "subscription.created",
@@ -206,6 +206,33 @@ async def process_webhook_event(
     event_object = validate_webhook(parsed_event)
     organization_id = uuid.UUID(str(event_object["organization_id"]))
     subscription = await _locked_subscription(session, organization_id)
+    event_time = (
+        datetime.fromtimestamp(parsed_event.created, tz=UTC)
+        if parsed_event.created is not None
+        else None
+    )
+    last_seen = (
+        _as_utc(subscription.last_event_at) if subscription.last_event_at is not None else None
+    )
+    if event_time is not None and last_seen is not None and event_time < last_seen:
+        # A newer event already set the state; applying this one would roll it back.
+        await write_audit(
+            session,
+            organization_id,
+            None,
+            "subscription.event_ignored",
+            "subscription",
+            subscription.id,
+            {
+                "event_id": event.external_event_id,
+                "event_type": event.event_type,
+                "reason": "older_than_last_applied",
+            },
+        )
+        event.status = WebhookStatus.PROCESSED
+        event.processed_at = now or datetime.now(UTC)
+        await session.flush()
+        return event, False
     previous_plan = subscription.plan
     previous_status = subscription.status
     period_start, period_end = calendar_period(now)
@@ -230,6 +257,8 @@ async def process_webhook_event(
         subscription.status = SubscriptionStatus.CANCELED
     elif event.event_type == "invoice.payment_failed":
         subscription.status = SubscriptionStatus.PAST_DUE
+    if event_time is not None:
+        subscription.last_event_at = event_time
 
     await write_audit(
         session,

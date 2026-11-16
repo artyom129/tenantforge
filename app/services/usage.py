@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.constants import PLAN_QUOTAS
 from app.core.errors import AppError, NotFoundError
 from app.models.billing import Subscription, UsageEvent
-from app.models.enums import Plan
+from app.models.enums import Plan, SubscriptionStatus
 from app.models.tenancy import Organization
 
 API_REQUESTS_METRIC = "api_requests"
@@ -23,6 +23,17 @@ class UsageSnapshot:
     remaining: int
     period_start: datetime
     period_end: datetime
+
+
+def effective_plan(subscription: Subscription | None) -> Plan:
+    """The plan whose quota applies right now.
+
+    A cancelled subscription falls back to the free quota. A past-due one keeps
+    its plan as a grace period until the provider cancels it.
+    """
+    if subscription is None or subscription.status == SubscriptionStatus.CANCELED:
+        return Plan.FREE
+    return subscription.plan
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -99,7 +110,7 @@ async def get_usage_summary(
     subscription = await session.scalar(
         select(Subscription).where(Subscription.organization_id == organization_id)
     )
-    plan = subscription.plan if subscription is not None else Plan.FREE
+    plan = effective_plan(subscription)
     period_start, period_end = subscription_period(subscription, now)
     used = await _usage_total(session, organization_id, metric, period_start, period_end)
     limit = PLAN_QUOTAS[plan.value]
@@ -135,7 +146,7 @@ async def record_usage(
     subscription = await session.scalar(
         select(Subscription).where(Subscription.organization_id == organization_id)
     )
-    plan = subscription.plan if subscription is not None else Plan.FREE
+    plan = effective_plan(subscription)
     period_start, period_end = subscription_period(subscription, now)
     used = await _usage_total(session, organization_id, metric, period_start, period_end)
     limit = PLAN_QUOTAS[plan.value]

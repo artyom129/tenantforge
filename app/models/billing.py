@@ -38,6 +38,7 @@ class Subscription(UUIDPrimaryKey, Timestamped, Base):
     external_subscription_id: Mapped[str | None] = mapped_column(String(120), unique=True)
     current_period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     current_period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class UsageEvent(UUIDPrimaryKey, Base):
